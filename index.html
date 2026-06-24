@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web MIDI API 挙動調査テスト</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f0f2f5; color: #333; }
+        button { padding: 12px 24px; font-size: 16px; font-weight: bold; background: #007aff; color: white; border: none; border-radius: 8px; cursor: pointer; }
+        button:active { background: #0056b3; }
+        .log-box { background: #222; color: #00ff00; padding: 15px; font-family: monospace; border-radius: 6px; min-height: 200px; white-space: pre-wrap; margin-top: 15px; }
+        .status { font-weight: bold; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <h2>Web MIDI API 挙動調査テスト</h2>
+    <p>iPhoneのSafari等の挙動を確認するためのテストページです。P-125を接続した状態で、下のボタンを押してください。</p>
+
+    <button id="start-btn">MIDIアクセスをリクエスト</button>
+
+    <div class="status">ステータス: <span id="status-text">待機中</span></div>
+    
+    <h3>実行ログ:</h3>
+    <div id="log" class="log-box"></div>
+
+    <script>
+        const logBox = document.getElementById('log');
+        const statusText = document.getElementById('status-text');
+        const startBtn = document.getElementById('start-btn');
+
+        function logger(msg) {
+            const time = new Date().toLocaleTimeString();
+            logBox.innerText += `[${time}] ${msg}\n`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        startBtn.addEventListener('click', async () => {
+            logBox.innerText = ""; // ログクリア
+            statusText.innerText = "検証中...";
+            statusText.style.color = "orange";
+
+            // 1. そもそもAPIが存在するかチェック
+            if (!navigator.requestMIDIAccess) {
+                logger("❌ エラー: このブラウザは `navigator.requestMIDIAccess` に未対応です。");
+                statusText.innerText = "API未対応";
+                statusText.style.color = "red";
+                return;
+            }
+
+            logger("🟢 APIの存在を確認しました。`requestMIDIAccess()` を実行します...");
+
+            // タイムアウト監視（5秒経っても応答がない場合は「握りつぶし」と判断）
+            const timeoutId = setTimeout(() => {
+                logger("⚠️ 【警告】5秒間、成功(then)も失敗(catch)も応答がありません。iOSによって処理が「握りつぶされている（Pendingのまま放置）」可能性が極めて高いです。");
+                statusText.innerText = "応答なし（握りつぶし濃厚）";
+                statusText.style.color = "red";
+            }, 5000);
+
+            try {
+                // MIDIアクセスを要求（明示的にsysexをfalseにしてハードルを下げます）
+                const midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+                
+                // 応答があったのでタイムアウトを解除
+                clearTimeout(timeoutId);
+                
+                logger("🎉 成功: MIDIアクセスが許可されました！");
+                statusText.innerText = "アクセス成功";
+                statusText.style.color = "green";
+
+                // 2. 接続されているデバイスのリストアップ
+                const inputs = midiAccess.inputs;
+                logger(`検出された入力デバイス数: ${inputs.size}`);
+
+                if (inputs.size === 0) {
+                    logger("ℹ️ デバイス数が0です。APIは通りましたが、ブラウザがP-125を認識できていません。");
+                } else {
+                    inputs.forEach((input) => {
+                        logger(`-> デバイス名: ${input.name} (製造元: ${input.manufacturer || '不明'})`);
+                        
+                        // 鍵盤を押したときのイベントハンドラを登録
+                        input.onmidistatechange = (e) => {
+                            logger(`デバイス状態変更: ${e.port.name} is ${e.port.state}`);
+                        };
+
+                        input.onmidimessage = (message) => {
+                            const data = message.data;
+                            logger(`🎵 MIDI受信: [${data.join(', ')}]`);
+                        };
+                    });
+                    logger("⌨️ 鍵盤を弾いてみてください。信号が来ればログに「MIDI受信」と表示されます。");
+                }
+
+            } catch (error) {
+                // 応答があったのでタイムアウトを解除
+                clearTimeout(timeoutId);
+
+                logger(`❌ 拒否・失敗: catchブロックに入りました。`);
+                logger(`エラー名: ${error.name}`);
+                logger(`エラーメッセージ: ${error.message}`);
+                statusText.innerText = "エラー発生（拒否）";
+                statusText.style.color = "red";
+            }
+        });
+    </script>
+</body>
+</html>
